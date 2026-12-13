@@ -68,3 +68,43 @@
 L'application est disponible sur le navigateur à l'adresse
 `http://127.0.0.1:8000/api/`. La documentation swagger de l'API
 est égalment disponible à l'adresse : `http://127.0.0.1:8000/wagger/schema`
+
+## Déploiement Docker (production)
+
+L'API est empaquetée dans une image Docker et servie par **gunicorn**, derrière
+**nginx**. La base **PostgreSQL** est installée directement sur le serveur.
+
+### Lancer l'image en local
+
+```
+docker build -t election_vote .
+docker run --rm -p 8000:8000 --env-file .env election_vote
+```
+
+Au démarrage, le conteneur applique les migrations puis lance gunicorn sur le
+port 8000. Les fichiers statiques (admin, swagger) sont servis par whitenoise.
+
+### Variables d'environnement utiles en production
+
+Voir `.env.example`. En plus de la base de données et de `SECRET_KEY` :
+
+- `DEBUG` : `False` en production (désactivé par défaut ; mettre `DEBUG=True` en local)
+- `ALLOWED_HOSTS` : domaines autorisés, séparés par des virgules (garder `localhost` pour le healthcheck)
+- `CSRF_TRUSTED_ORIGINS` : ex. `https://api.example.com`
+- `CORS_ALLOWED_ORIGINS` : URL du front React
+- `STATIC_URL` : optionnel, ex. `/django-static/` si le front utilise déjà `/static/`
+- `WEB_CONCURRENCY` : nombre de workers gunicorn
+
+### Déploiement continu
+
+Chaque push sur `main` déclenche le workflow `.github/workflows/deploy.yml` :
+
+1. construction de l'image et publication sur GHCR (`ghcr.io/edoucompte/election_vote`) ;
+2. copie de `deploy/docker-compose.prod.yml` sur le serveur ;
+3. connexion SSH, `docker compose pull` puis `docker compose up -d` ;
+4. vérification que l'API répond.
+
+La préparation du serveur (Docker, PostgreSQL, fichier `.env`, nginx) et les
+secrets GitHub à créer sont décrits dans [`deploy/README.md`](deploy/README.md).
+La configuration nginx à compléter se trouve dans
+[`deploy/nginx/election-api.conf`](deploy/nginx/election-api.conf).

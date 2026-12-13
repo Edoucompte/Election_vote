@@ -1,0 +1,24 @@
+# Copié sur le serveur dans $DEPLOY_PATH/docker-compose.yml par la CI.
+# Le fichier .env (secrets) vit à côté, sur le serveur uniquement.
+services:
+  api:
+    image: ${API_IMAGE:-ghcr.io/edoucompte/election_vote}:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    # Exposé uniquement en local : seul nginx (sur l'hôte) y accède
+    ports:
+      - "127.0.0.1:8000:8000"
+    # Permet de joindre le PostgreSQL installé sur l'hôte via host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/admin/login/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
