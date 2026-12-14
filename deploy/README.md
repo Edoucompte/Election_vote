@@ -11,7 +11,10 @@ relance le conteneur. Les migrations sont appliquées au démarrage du conteneur
 curl -fsSL https://get.docker.com | sh
 sudo adduser deploy && sudo usermod -aG docker deploy   # utilisateur dédié au déploiement
 sudo mkdir -p /opt/election_vote && sudo chown deploy: /opt/election_vote
+getent group docker   # doit lister deploy
 ```
+Le message « rootless mode / Docker daemon attack surface » affiché en fin
+d'installation est normal : voir « Sécuriser l'accès SSH » ci-dessous.
 
 ### Clé SSH dédiée à la CI
 Sur ta machine : `ssh-keygen -t ed25519 -f election_deploy -C github-actions`
@@ -19,6 +22,61 @@ Sur ta machine : `ssh-keygen -t ed25519 -f election_deploy -C github-actions`
 - `election_deploy` (privée) → secret GitHub `SSH_PRIVATE_KEY`
 - Empreinte d'hôte : `ssh-keyscan -p <port> <serveur>` → secret `SSH_FINGERPRINT`
   (au format `SHA256:...` : `ssh-keyscan <serveur> | ssh-keygen -lf -`)
+
+### Sécuriser l'accès SSH
+
+Être membre du groupe `docker` équivaut à être root : l'accès au compte `deploy`
+doit donc être verrouillé. Garder une session SSH ouverte pendant toute la
+manipulation.
+
+**Restreindre uniquement l'utilisateur `deploy`** (ton propre accès ne change pas).
+Ajouter **à la fin** de `/etc/ssh/sshd_config` :
+```
+Match User deploy
+    PasswordAuthentication no
+    AllowTcpForwarding no
+    X11Forwarding no
+    PermitTTY no
+```
+Puis vérifier et appliquer :
+```bash
+sudo sshd -t                                            # aucune sortie = syntaxe OK
+sudo sshd -T -C user=deploy,host=test,addr=1.2.3.4 \
+  | grep -E "passwordauthentication|permittty|allowtcpforwarding"   # doit afficher "no"
+sudo systemctl reload ssh                               # ou "sshd" selon la distribution
+```
+Tester depuis un **nouveau** terminal que ton propre accès fonctionne toujours.
+Une fois la clé de la CI installée :
+```bash
+ssh -i election_deploy deploy@<serveur> 'docker ps'   # OK
+ssh -i election_deploy deploy@<serveur>               # échoue (pas de TTY) : normal
+```
+
+**Bloquer la force brute avec fail2ban :**
+```bash
+sudo apt install fail2ban python3-systemd
+```
+Créer `/etc/fail2ban/jail.local` (ne jamais modifier `jail.conf`) :
+```ini
+[DEFAULT]
+bantime  = 1h
+findtime = 10m
+maxretry = 5
+# Adresses jamais bannies : ajouter son IP fixe si on en a une
+ignoreip = 127.0.0.1/8 ::1
+
+[sshd]
+enabled = true
+backend = systemd
+# port = 2222   # seulement si SSH n'écoute pas sur le port 22
+```
+```bash
+sudo systemctl enable --now fail2ban && sudo systemctl restart fail2ban
+sudo fail2ban-client status sshd                    # état et IP bannies
+sudo fail2ban-client set sshd unbanip <ip>          # débannir une IP
+```
+`backend = systemd` est nécessaire sur Debian 12 / Ubuntu 24.04 (plus de
+`/var/log/auth.log`). La CI se connecte par clé : elle n'est pas concernée.
 
 ### PostgreSQL (sur l'hôte)
 ```bash
