@@ -79,24 +79,96 @@ sudo fail2ban-client set sshd unbanip <ip>          # débannir une IP
 `/var/log/auth.log`). La CI se connecte par clé : elle n'est pas concernée.
 
 ### PostgreSQL (sur l'hôte)
+Docker doit être installé avant (l'interface `docker0` est nécessaire).
+Remplacer `<ver>` par la version majeure affichée par `psql --version` (ex. 16).
+
+**1. Installation**
 ```bash
-sudo apt install postgresql
-sudo -u postgres psql -c "CREATE USER election WITH PASSWORD '<mot_de_passe_fort>';"
-sudo -u postgres psql -c "CREATE DATABASE election OWNER election;"
+sudo apt update && sudo apt install postgresql
+psql --version
 ```
-Autoriser le conteneur à s'y connecter :
-- `postgresql.conf` : `listen_addresses = 'localhost,172.17.0.1'`
-  (172.17.0.1 = passerelle docker0, vérifier avec `ip addr show docker0`)
-- `pg_hba.conf` : `host  election  election  172.16.0.0/12  scram-sha-256`
-- Pare-feu (si UFW) : `sudo ufw allow from 172.16.0.0/12 to any port 5432 proto tcp`
-  (le port 5432 reste fermé depuis Internet)
-- `sudo systemctl restart postgresql`
+
+**2. Utilisateur et base** — générer un mot de passe fort (lettres et chiffres
+uniquement, à reporter dans le `.env`) puis le saisir quand il est demandé :
+```bash
+openssl rand -base64 32 | tr -d '/+='
+sudo -u postgres createuser --pwprompt election
+sudo -u postgres createdb --owner=election election
+```
+
+**3. Écouter sur l'interface Docker** — `/etc/postgresql/<ver>/main/postgresql.conf` :
+```
+listen_addresses = 'localhost,172.17.0.1'
+```
+(172.17.0.1 = passerelle docker0, vérifier avec `ip -4 addr show docker0`)
+
+Démarrer PostgreSQL **après** Docker, sinon l'adresse 172.17.0.1 n'existe pas
+encore au boot : `sudo systemctl edit postgresql@<ver>-main` et ajouter
+```
+[Unit]
+After=docker.service
+Wants=docker.service
+```
+
+**4. Autoriser les conteneurs** — à la fin de `/etc/postgresql/<ver>/main/pg_hba.conf` :
+```
+host    election    election    172.16.0.0/12    scram-sha-256
+```
+
+**5. Redémarrer et vérifier**
+```bash
+sudo systemctl restart postgresql
+sudo ss -ltnp | grep 5432
+```
+Attendu : uniquement `127.0.0.1:5432`, `172.17.0.1:5432` et `[::1]:5432`.
+Jamais `0.0.0.0:5432` ni `[::]:5432` (base exposée sur Internet).
+
+**6. Pare-feu** — si `sudo ufw status` affiche `active` :
+```bash
+sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 5432 proto tcp
+```
+
+**7. Tester depuis un conteneur** (réseau séparé, comme docker compose) :
+```bash
+docker network create pgtest
+docker run --rm -it --network pgtest --add-host=host.docker.internal:host-gateway \
+  postgres:16-alpine psql -h host.docker.internal -U election -d election -c "select 1"
+docker network rm pgtest
+```
+En cas d'échec : `no pg_hba.conf entry` → étape 4 ; `Connection refused` →
+étape 3 ; délai dépassé (timeout) → étape 6.
+
+**Accès depuis son poste (pgAdmin, DBeaver, psql)** — le port 5432 reste fermé
+à Internet : on passe par un tunnel SSH avec **son propre utilisateur** (pas
+`deploy`, qui n'a pas le droit d'ouvrir de tunnel). Côté serveur, la connexion
+arrive de `127.0.0.1`, déjà autorisé par défaut dans `pg_hba.conf`.
+
+- *Tunnel intégré à pgAdmin* (Register → Server) :
+  - onglet **Connection** : Host `127.0.0.1` (vu depuis le serveur), Port `5432`,
+    base `election`, utilisateur `election` + son mot de passe ;
+  - onglet **SSH Tunnel** : activé, Tunnel host = IP/domaine du serveur, port SSH,
+    Username = son utilisateur, Identity file = `~/.ssh/id_ed25519`.
+- *Tunnel manuel* (tout client) : garder ce terminal ouvert
+  ```bash
+  ssh -N -L 5433:127.0.0.1:5432 <ton_user>@<serveur>
+  ```
+  puis se connecter à `localhost:5433` (5433 évite un conflit avec un PostgreSQL local).
 
 ### Fichier `/opt/election_vote/.env`
+**À créer à la main sur le serveur** : la CI ne le crée ni ne le modifie (elle ne
+copie que `docker-compose.yml`), les secrets ne transitent donc pas par GitHub.
+Toute modification se fait sur le serveur, puis `docker compose up -d` pour
+l'appliquer.
+
+```bash
+sudo -iu deploy   # ou en tant que propriétaire de /opt/election_vote
+nano /opt/election_vote/.env
+chmod 600 /opt/election_vote/.env
+```
 Partir de `.env.example`, puis en production :
 ```
 DEBUG=False
-SECRET_KEY=<python -c "import secrets; print(secrets.token_urlsafe(50))">
+SECRET_KEY=<openssl rand -base64 48 | tr -d '/+='>
 ALLOWED_HOSTS=<api.example.com>,localhost
 CSRF_TRUSTED_ORIGINS=https://<api.example.com>
 CORS_ALLOWED_ORIGINS=https://<front.example.com>
@@ -105,9 +177,9 @@ DJANGO_DB_HOST=host.docker.internal
 DJANGO_DB_PORT=5432
 DJANGO_DB_NAME=election
 DJANGO_DB_USER=election
-DJANGO_DB_PASSWORD=<mot_de_passe_fort>
+DJANGO_DB_PASSWORD=<mot de passe de l'étape 2>
 ```
-`chmod 600 /opt/election_vote/.env`. `localhost` dans `ALLOWED_HOSTS` sert au healthcheck.
+`localhost` dans `ALLOWED_HOSTS` sert au healthcheck.
 
 ### nginx
 Voir `deploy/nginx/election-api.conf` (option A : même domaine que le front,
