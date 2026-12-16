@@ -115,9 +115,13 @@ jobs:
             docker compose pull api
             docker logout ghcr.io
 
+            # Migrations avec la nouvelle image : en cas d'échec, le script s'arrête
+            # ici et l'ancien conteneur continue de tourner
+            docker compose run --rm -T api python manage.py migrate --noinput
+
             docker compose up -d --remove-orphans
 
-            # Vérifie que l'API répond (migrations + gunicorn), 60 s max
+            # Vérifie que l'API répond, 60 s max
             for i in $(seq 1 30); do
               if curl -fsS -o /dev/null -H "Host: localhost" http://127.0.0.1:8000/admin/login/; then
                 echo "API OK ($IMAGE_TAG)"

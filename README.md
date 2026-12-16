@@ -78,11 +78,12 @@ L'API est empaquetée dans une image Docker et servie par **gunicorn**, derrièr
 
 ```
 docker build -t election_vote .
+docker run --rm --env-file .env election_vote python manage.py migrate
 docker run --rm -p 8000:8000 --env-file .env election_vote
 ```
 
-Au démarrage, le conteneur applique les migrations puis lance gunicorn sur le
-port 8000. Les fichiers statiques (admin, swagger) sont servis par whitenoise.
+La première commande `docker run` applique les migrations, la seconde lance
+gunicorn sur le port 8000. Les fichiers statiques (admin, swagger) sont servis par whitenoise.
 
 ### Variables d'environnement utiles en production
 
@@ -101,8 +102,14 @@ Chaque push sur `main` déclenche le workflow `.github/workflows/deploy.yml` :
 
 1. construction de l'image et publication sur GHCR (`ghcr.io/edoucompte/election_vote`) ;
 2. copie de `deploy/docker-compose.prod.yml` sur le serveur ;
-3. connexion SSH, `docker compose pull` puis `docker compose up -d` ;
-4. vérification que l'API répond.
+3. connexion SSH et `docker compose pull` ;
+4. migrations avec la nouvelle image (en cas d'échec, le déploiement s'arrête et
+   l'ancienne version continue de tourner) ;
+5. `docker compose up -d`, puis vérification que l'API répond.
+
+Les fichiers de `vote/migrations/` doivent être commités : le serveur les
+applique, il ne les génère pas. Après une modification des modèles, lancer
+`python manage.py makemigrations` en local et commiter le résultat.
 
 La préparation du serveur (Docker, PostgreSQL, fichier `.env`, nginx) et les
 secrets GitHub à créer sont décrits dans [`deploy/README.md`](deploy/README.md).

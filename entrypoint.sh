@@ -1,7 +1,6 @@
 #!/bin/sh
 set -e
 
-# Applique les migrations avant de démarrer (un seul conteneur api : pas de course)
-python manage.py migrate --noinput
-
+# Les migrations ne sont pas lancées ici : c'est une étape du déploiement
+# (voir .github/workflows/deploy.yml)
 exec "$@"

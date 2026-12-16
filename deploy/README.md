@@ -2,7 +2,8 @@
 
 Push sur `main` → GitHub Actions construit l'image, la publie sur GHCR
 (`ghcr.io/edoucompte/election_vote`), puis se connecte en SSH au serveur et
-relance le conteneur. Les migrations sont appliquées au démarrage du conteneur.
+applique les migrations avec la nouvelle image, puis relance le conteneur. Si une
+migration échoue, le déploiement s'arrête et l'ancien conteneur reste en place.
 
 ## 1. Préparer le serveur (une seule fois)
 
@@ -206,6 +207,8 @@ Aucun token GHCR à créer : le workflow utilise le `GITHUB_TOKEN` éphémère d
 cd /opt/election_vote
 docker compose logs -f api
 docker compose exec api python manage.py createsuperuser
+docker compose exec api python manage.py showmigrations          # état des migrations
+docker compose run --rm api python manage.py migrate --noinput   # les appliquer à la main
 # Rollback vers un commit précédent (si l'image est publique ou après docker login) :
 IMAGE_TAG=sha-<commit_complet> docker compose up -d
 ```
