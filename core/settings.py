@@ -27,14 +27,21 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = str(os.getenv('SECRET_KEY'))
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
 ALLOWED_HOSTS = [
-    'localhost',
-    '127.0.0.1'
+    h.strip() for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()
 ]
 
-CORS_ALLOWED_ORIGINS = str(os.getenv('CORS_ALLOw_ORIGIN')).split(',')
+# Origines autorisées pour les requêtes POST protégées par CSRF (admin), ex. https://vote.example.com
+CSRF_TRUSTED_ORIGINS = [
+    o.strip() for o in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
+]
+
+# Derrière nginx : faire confiance à l'en-tête X-Forwarded-Proto pour détecter le HTTPS
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+CORS_ALLOWED_ORIGINS = str(os.getenv('CORS_ALLOWED_ORIGINS')).split(',')
 # Application definition
 
 INSTALLED_APPS = [
@@ -55,6 +62,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -88,16 +96,12 @@ WSGI_APPLICATION = 'core.wsgi.application'
 
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',#str(os.getenv('DJANGO_DB_ENGINE')), #'django.db.backends.sqlite3', 
-        'NAME': BASE_DIR / 'db.sqlite3',#str(os.getenv('DJANGO_DB_ENGINE')), #BASE_DIR / 'db.sqlite3', 
-        #'USER': str(os.getenv('DJANGO_DB_NAME')),
-        #'HOST': str(os.getenv('DJANGO_DB_USER')),
-        #'PORT': str(os.getenv('DJANGO_DB_PORT')),
-        # 'ENGINE': 'django.db.backends.sqlite3', # str(os.getenv('DJANGO_DB_ENGINE')), 
-        # 'NAME': BASE_DIR / 'db.sqlite3',  #str(os.getenv('DJANGO_DB_ENGINE')), #
-        #'USER': str(os.getenv('DJANGO_DB_NAME')),
-        #'HOST': str(os.getenv('DJANGO_DB_USER')),
-        #'PORT': str(os.getenv('DJANGO_DB_PORT')),
+        'ENGINE': str(os.getenv('DJANGO_DB_ENGINE')), #'django.db.backends.sqlite3',
+        'NAME': str(os.getenv('DJANGO_DB_NAME')), #BASE_DIR / 'db.sqlite3',
+        'USER': str(os.getenv('DJANGO_DB_USER')),
+        'PASSWORD': str(os.getenv('DJANGO_DB_PASSWORD')),
+        'HOST': str(os.getenv('DJANGO_DB_HOST')),
+        'PORT': str(os.getenv('DJANGO_DB_PORT')),
     }
 }
 
@@ -136,7 +140,18 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = 'static/'
+# Surchargeable si le front utilise déjà /static/ sur le même domaine (ex. /django-static/)
+STATIC_URL = os.getenv('STATIC_URL', 'static/')
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -217,6 +232,7 @@ LOGGING = {
 EMAIL_BACKEND = str(os.getenv('EMAIL_BACKEND'))
 EMAIL_HOST = str(os.getenv('EMAIL_HOST'))
 EMAIL_PORT = str(os.getenv('EMAIL_PORT'))
+# print(type(EMAIL_BACKEND))
 # EMAIL_HOST_USER = str(os.getenv('EMAIL_HOST_USER')) or ''
 # EMAIL_HOST_PASSWORD = str(os.getenv('EMAIL_HOST_PASSWORD')) or ''
 # EMAIL_USE_TLS = str(os.getenv('EMAIL_USE_TLS')) 
